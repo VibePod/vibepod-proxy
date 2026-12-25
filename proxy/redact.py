@@ -239,25 +239,31 @@ def _redact_pairs_string(query: str, is_secret: Callable[[str], bool]) -> str:
 
 
 def _redact_userinfo(url: str) -> str:
-    """Redact the password in ``scheme://user:password@host``."""
-    scheme_end = url.find("://")
-    if scheme_end < 0:
-        return url
-    start = scheme_end + 3
-    ends = [index for index in (url.find(sep, start) for sep in "/?#") if index >= 0]
-    end = min(ends, default=len(url))
-    userinfo, at, host = url[start:end].rpartition("@")
-    user, colon, _ = userinfo.partition(":")
-    if not at or not colon:
-        return url
-    return f"{url[:start]}{user}:{REDACTED}@{host}{url[end:]}"
+    """Redact the password in ``scheme://user:password@host``, in a protocol-relative
+    ``//user:password@host`` and in URLs nested in another one."""
+    starts = [2] if url.startswith("//") else []
+    found = url.find("://")
+    while found >= 0:
+        starts.append(found + 3)
+        found = url.find("://", found + 3)
+    # From the right, so the starts on the left stay where they are.
+    for start in reversed(starts):
+        ends = [index for index in (url.find(sep, start) for sep in "/?#") if index >= 0]
+        end = min(ends, default=len(url))
+        userinfo, at, host = url[start:end].rpartition("@")
+        user, colon, _ = userinfo.partition(":")
+        if at and colon:
+            url = f"{url[:start]}{user}:{REDACTED}@{host}{url[end:]}"
+    return url
 
 
 def redact_url(value: str | None) -> str | None:
     """Redact sensitive parameters in a URL or a path with a query.
 
     The fragment gets the query rules too: OAuth's implicit flow returns
-    ``#access_token=...`` there, also after a ``?`` in a hash route.
+    ``#access_token=...`` there, also after a ``?`` in a hash route. A ``?``
+    can also sit in a value of a flat fragment (``#access_token=...&state=a?b``),
+    so every part of the fragment between ``?`` is redacted.
     """
     if not value:
         return value
@@ -267,8 +273,9 @@ def redact_url(value: str | None) -> str | None:
     if query_sep:
         query = _redact_pairs_string(query, _is_secret_query_name)
     if hash_sep:
-        route, route_sep, pairs = fragment.rpartition("?")
-        fragment = route + route_sep + _redact_pairs_string(pairs, _is_secret_query_name)
+        fragment = "?".join(
+            _redact_pairs_string(part, _is_secret_query_name) for part in fragment.split("?")
+        )
     return f"{base}{query_sep}{query}{hash_sep}{fragment}"
 
 

@@ -199,13 +199,25 @@ def test_url_fragments_and_passwords_are_redacted() -> None:
             ("Location", f"https://app.example/cb#access_token={SECRET}&expires_in=3600"),
             ("Referer", f"https://app.example/#/cb?code={SECRET}&state=s"),
             ("Content-Location", f"https://user:{SECRET}@host.example/x?page=1#top"),
+            ("Location", f"//user:{SECRET}@host.example/next"),
+            ("Location", f"https://app.example/#access_token={SECRET}&state=return?view=1"),
+            ("Referer", f"https://app.example/r?next=https://u:{SECRET}@h.example/"),
         ],
     ) == [
         ("Location", "https://app.example/cb#access_token=<redacted>&expires_in=3600"),
         ("Referer", "https://app.example/#/cb?code=<redacted>&state=s"),
         ("Content-Location", "https://user:<redacted>@host.example/x?page=1#top"),
+        ("Location", "//user:<redacted>@host.example/next"),
+        ("Location", "https://app.example/#access_token=<redacted>&state=return?view=1"),
+        ("Referer", "https://app.example/r?next=https://u:<redacted>@h.example/"),
     ]
-    for url in ("https://git@host.example/a#section", "/docs#token-rules", "mailto:a@b.example"):
+    for url in (
+        "https://git@host.example/a#section",
+        "/docs#token-rules",
+        "mailto:a@b.example",
+        "//host.example/path?page=1",
+        "https://app.example/#/route?view=1",
+    ):
         assert redact.redact_url(url) == url
 
 
