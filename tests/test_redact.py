@@ -221,6 +221,56 @@ def test_url_fragments_and_passwords_are_redacted() -> None:
         assert redact.redact_url(url) == url
 
 
+def test_urls_inside_query_values_are_redacted() -> None:
+    """A URL in a value (next=, redirect=) gets the URL rules, also percent-encoded."""
+    cases = {
+        f"https://app.example/r?next=https%3A%2F%2Fu%3A{SECRET}%40h.example%2F": (
+            "https://app.example/r?next=https://u:<redacted>@h.example/"
+        ),
+        f"/r?next=https%253A%252F%252Fu%253A{SECRET}%2540h.example%252F&page=1": (
+            "/r?next=https://u:<redacted>@h.example/&page=1"
+        ),
+        f"/login?next=%2Fcb%3Fcode%3D{SECRET}%26state%3Ds&lang=en": (
+            "/login?next=/cb?code=<redacted>%26state=s&lang=en"
+        ),
+        f"/login?next=/cb?code={SECRET}": "/login?next=/cb?code=<redacted>",
+        f"https://app.example/#state=a?access_token={SECRET}": (
+            "https://app.example/#state=a?access_token=<redacted>"
+        ),
+    }
+    for url, redacted in cases.items():
+        assert redact.redact_url(url) == redacted
+    for url in (
+        "/search?q=code+review&page=2",
+        "/r?next=%2Fhome%3Ftab%3D1&q=100%25+a%20b",
+        "/r?next=https%3A%2F%2Fgit%40h.example%2Fa",
+    ):
+        assert redact.redact_url(url) == url
+
+
+def test_a_secret_fragment_value_is_redacted_up_to_the_next_pair() -> None:
+    assert redact.redact_url(f"/cb#access_token={SECRET}?part2&state=s") == (
+        "/cb#access_token=<redacted>&state=s"
+    )
+    assert redact.redact_url(f"/#/cb?code={SECRET}?x") == "/#/cb?code=<redacted>"
+
+
+def test_urls_nested_too_deep_are_redacted_and_never_recurse_without_end() -> None:
+    assert redact.redact_url("/x" + "?a=" * 7 + "v").endswith("=<redacted>")
+    assert redact.redact_url("/x" + "?a=" * 5000 + "v").endswith("=<redacted>")
+    assert redact.redact_url("/x?q=" + "%25" * 5000) == "/x?q=" + "%25" * 5000
+
+
+def test_query_column_redacts_urls_inside_values() -> None:
+    raw = f"next=https://u:{SECRET}@h.example/&page=1"
+    assert redact.redact_query_column(raw) == "next=https://u:<redacted>@h.example/&page=1"
+    flow = tflow.tflow()
+    flow.request.path = f"/r?next=https%3A%2F%2Fu%3A{SECRET}%40h.example%2F&page=1"
+    stored = redact.redact_query_column(str(flow.request.query))
+    assert SECRET not in stored
+    assert stored == ("MultiDictView[('next', 'https://u:<redacted>@h.example/'), ('page', '1')]")
+
+
 # -- bodies ----------------------------------------------------------------
 
 _JSON = [("content-type", "application/json; charset=utf-8")]
@@ -467,8 +517,11 @@ def test_only_schemas_keep_secret_named_properties() -> None:
 )
 def test_every_key_the_rules_accept_is_found_before_parsing(key: str) -> None:
     body = ('{"' + key + '": "sekrit"}').encode()
-    assert redact.is_secret_name(next(iter(json.loads(body))))
-    assert b"sekrit" not in redact.redact_body(body, _JSON)
+    name = next(iter(json.loads(body)))
+    assert redact.is_secret_name(name)
+    out = redact.redact_body(body, _JSON)
+    assert b"sekrit" not in out
+    assert json.loads(out) == {name: "<redacted>"}
 
 
 def test_llm_requests_are_not_parsed(monkeypatch) -> None:

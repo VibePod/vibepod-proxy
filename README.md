@@ -102,13 +102,15 @@ Names below are compared without case, `_` or `-`, so `access_token`,
 
   `WWW-Authenticate`, `Proxy-Authenticate` and HTTP/2 pseudo headers are left
   alone.
-- **URLs** in `path`, `query`, `url` and the URL headers: query parameters
-  and `name=value` pairs in the fragment (`#access_token=...`, on both sides
-  of a `?`, as in a hash route `#/cb?code=...`) named like a secret body key
-  (below), `key`, `code`, `sig`, `token`, or anything ending in `signature`
-  (`X-Amz-Signature`, `X-Goog-Signature`); and the password in
-  `https://user:password@host`, in a protocol-relative `//user:password@host`
-  and in a URL inside another one.
+- **URLs** in `path`, `query`, `url` and the URL headers: the whole value, up
+  to the next `&`, of query parameters and `name=value` pairs in the fragment
+  (`#access_token=...`, also after the `?` of a hash route `#/cb?code=...`)
+  named like a secret body key (below), `key`, `code`, `sig`, `token`, or
+  anything ending in `signature` (`X-Amz-Signature`, `X-Goog-Signature`); and
+  the password in `https://user:password@host` and in a protocol-relative
+  `//user:password@host`. A URL in any other value (`next=...`), as sent or
+  percent-encoded, gets the same rules; a value nested more than six levels
+  deep (each percent-encoding counts as one) is redacted whole.
 - **JSON and form bodies** up to 1 MiB, also sent as `text/plain` or without a
   type when they start with `{` or `[` (after a byte order mark, if any):
   - the value of any key ending in `token`, `secret`, `password`, `passwd`,

@@ -19,7 +19,7 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Iterable
-from urllib.parse import unquote_plus
+from urllib.parse import quote, unquote, unquote_plus
 
 REDACTED = "<redacted>"
 FAILED = "<redaction failed>"
@@ -257,26 +257,70 @@ def _redact_userinfo(url: str) -> str:
     return url
 
 
-def redact_url(value: str | None) -> str | None:
-    """Redact sensitive parameters in a URL or a path with a query.
+#: How deep URLs inside query values are followed (``next=`` holding a URL that
+#: holds another, or one percent-encoded twice); a value deeper still is redacted.
+_NESTED_URL_DEPTH = 6
+#: Left as they are when a decoded inner URL is encoded again: all but ``&``,
+#: ``#``, whitespace and ``%``, which would end or change the outer value.
+_NESTED_URL_SAFE = "/:@?=!$'()*+,;[]<>"
 
-    The fragment gets the query rules too: OAuth's implicit flow returns
-    ``#access_token=...`` there, also after a ``?`` in a hash route. A ``?``
-    can also sit in a value of a flat fragment (``#access_token=...&state=a?b``),
-    so every part of the fragment between ``?`` is redacted.
+
+def _redact_url_pairs(pairs: str, depth: int) -> str:
+    """Redact the ``name=value`` pairs of a URL's query or fragment.
+
+    A ``?`` in a name ends a hash route (``#/cb?code=...``), so the part after it
+    is a name too. A secret value is redacted whole, ``?`` and all. Any other
+    value can hold a URL of its own (``next=...``), as sent or percent-encoded,
+    which gets the same rules.
     """
-    if not value:
+    parts = []
+    for part in pairs.split("&"):
+        name, sep, value = part.partition("=")
+        key = name.rpartition("?")[2]
+        if not sep:
+            parts.append(part)
+        elif _is_secret_query_name(name) or (key != name and _is_secret_query_name(key)):
+            parts.append(f"{name}={REDACTED}")
+        else:
+            parts.append(f"{name}={_redact_inner_url(value, depth)}")
+    return "&".join(parts)
+
+
+def _redact_inner_url(value: str, depth: int) -> str:
+    """A value that is no secret by its name, with any URL in it redacted."""
+    if depth >= _NESTED_URL_DEPTH:
+        return REDACTED
+    redacted = _redact_url(value, depth + 1)
+    if redacted != value or "%" not in value:
+        return redacted
+    # Decoded on its own, so the outer URL's encoded delimiters keep their meaning.
+    decoded = unquote(value)
+    if decoded == value:
         return value
+    inner = _redact_inner_url(decoded, depth + 1)
+    return value if inner == decoded else quote(inner, safe=_NESTED_URL_SAFE)
+
+
+def _redact_url(value: str, depth: int) -> str:
     value = _redact_userinfo(value)
     rest, hash_sep, fragment = value.partition("#")
     base, query_sep, query = rest.partition("?")
     if query_sep:
-        query = _redact_pairs_string(query, _is_secret_query_name)
+        query = _redact_url_pairs(query, depth)
     if hash_sep:
-        fragment = "?".join(
-            _redact_pairs_string(part, _is_secret_query_name) for part in fragment.split("?")
-        )
+        fragment = _redact_url_pairs(fragment, depth)
     return f"{base}{query_sep}{query}{hash_sep}{fragment}"
+
+
+def redact_url(value: str | None) -> str | None:
+    """Redact sensitive parameters in a URL or a path with a query.
+
+    The fragment gets the query rules too: OAuth's implicit flow returns
+    ``#access_token=...`` there, also after a ``?`` in a hash route.
+    """
+    if not value:
+        return value
+    return _redact_url(value, 0)
 
 
 _QUERY_REPR_PREFIX = "MultiDictView["
@@ -292,11 +336,15 @@ def redact_query_column(value: str | None) -> str | None:
         return value
     if value.startswith(_QUERY_REPR_PREFIX) and value.endswith("]"):
         fields = ast.literal_eval("[" + value[len(_QUERY_REPR_PREFIX) : -1] + "]")
-        redacted = [
-            (name, REDACTED if _is_secret_query_name(str(name)) else val) for name, val in fields
-        ]
+        redacted = []
+        for name, val in fields:
+            if _is_secret_query_name(str(name)):
+                val = REDACTED
+            elif isinstance(val, str):
+                val = _redact_inner_url(val, 0)
+            redacted.append((name, val))
         return _QUERY_REPR_PREFIX + ", ".join(repr(field) for field in redacted) + "]"
-    return _redact_pairs_string(value, _is_secret_query_name)
+    return _redact_url_pairs(value, 0)
 
 
 # -- decoding --------------------------------------------------------------
