@@ -711,7 +711,8 @@ def _redact_body(body: bytes, headers: list[tuple[str, str]]) -> tuple[bytes, in
     except _Undecodable:
         return (body if kind == "sniff" else FAILED.encode()), len(body)
     work = len(body) + len(decoded)
-    if kind == "sniff":
+    sniffed = kind == "sniff"
+    if sniffed:
         if decoded.removeprefix(_BOM).lstrip()[:1] not in (b"{", b"["):
             return body, work
         kind = "json"
@@ -724,7 +725,10 @@ def _redact_body(body: bytes, headers: list[tuple[str, str]]) -> tuple[bytes, in
         try:
             data = _redact_json_document(decoded)
         except ValueError:
-            return body, work
+            # Only a body that may hold a secret key is parsed. Declared JSON
+            # that doesn't parse (corrupt or cut off) can't be checked; a sniffed
+            # body may be text that only starts like JSON.
+            return (body if sniffed else FAILED.encode()), work
     else:
         try:
             text = decoded.decode("utf-8")
@@ -745,7 +749,9 @@ def redact_body(body: bytes | None, headers: Iterable[tuple[str, str]]) -> bytes
     """Redact credentials in a JSON or form body; anything else is returned as is.
 
     A JSON or form body that can't be decoded is stored as FAILED: it can't be
-    checked. Bodies over BODY_LIMIT, encoded or decoded, are stored as they are.
+    checked. So is a body declared JSON that looks like it holds a secret key
+    but doesn't parse. Bodies over BODY_LIMIT, encoded or decoded, are stored as
+    they are.
     """
     if not body or len(body) > BODY_LIMIT:
         return body

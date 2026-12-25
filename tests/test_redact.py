@@ -532,8 +532,16 @@ def test_free_text_and_other_bodies_are_untouched() -> None:
     assert redact.redact_body(binary, [("content-type", "application/grpc")]) == binary
 
 
-def test_invalid_and_oversize_bodies_are_stored_unchanged() -> None:
+def test_invalid_json_with_a_secret_key_is_not_stored() -> None:
     broken = b'{"access_token": "' + SECRET.encode()
+    assert redact.redact_body(broken, _JSON) == b"<redaction failed>"
+    # Nothing says a text/plain or untyped body is JSON.
+    for headers in ([("content-type", "text/plain")], []):
+        assert redact.redact_body(broken, headers) == broken
+
+
+def test_invalid_json_without_secret_keys_and_oversize_bodies_are_stored_unchanged() -> None:
+    broken = b'{"model": "m", "messages": [{"role": "user", "content": "cut o'
     assert redact.redact_body(broken, _JSON) == broken
     big = json.dumps({"access_token": SECRET, "pad": "x" * redact.BODY_LIMIT}).encode()
     assert redact.redact_body(big, _JSON) == big

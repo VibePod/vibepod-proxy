@@ -141,7 +141,9 @@ Names below are compared without case, `_` or `-`, so `access_token`,
   compactly and re-encoded the same way, at a low compression level to keep
   the proxy fast. Bodies of other types are never decoded. A body declared
   JSON or form that can't be decoded (unknown encoding, corrupt or cut off) is
-  stored as `<redaction failed>`.
+  stored as `<redaction failed>`, and so is a body declared JSON that isn't
+  valid JSON (corrupt or cut off) when it holds a key that may be one of the
+  above. Without such a key it is stored as it is.
 
   Decoding stops at 1 MiB. With brotli 1.2 or later its output limit does
   this; older brotli releases (the image's mitmproxy pins `brotli<=1.1.0`) are
@@ -153,8 +155,9 @@ Not covered:
 - free text, so a key pasted into a prompt stays in the LLM request body;
 - bodies over 1 MiB, encoded or decoded; other content types, multipart forms
   among them; bodies not in UTF-8; WebSocket frames; error messages;
-- a `text/plain` or untyped body whose encoding can't be undone: nothing says
-  it is JSON, so it is stored as it is;
+- a `text/plain` or untyped body whose encoding can't be undone, or that
+  starts with `{` or `[` but isn't valid JSON: nothing says it is JSON, so it
+  is stored as it is;
 - `token` without one of the names above next to it (npm's login response
   `{"token": ...}`), since it is ordinary data elsewhere;
 - secrets in a URL's path (`/bot<token>/sendMessage`) and the user name in
