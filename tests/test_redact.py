@@ -458,6 +458,7 @@ def test_only_schemas_keep_secret_named_properties() -> None:
         "\\nraw_key",
         "jwt\\r",
         "\\fauth",
+        "refresh_token\\f",
         "api_key\\u000b",
         "device_code\\u000C",
         "client_secret\\u0009 \\n",
