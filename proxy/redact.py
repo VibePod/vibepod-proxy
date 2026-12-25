@@ -496,7 +496,22 @@ _SQUASHED = (_NAME_SPACE + "_-").encode()
 # A key can spell a letter, "_", "-" or a space as a \u escape. Encoders only
 # escape control and non-ASCII characters (Go also <, > and &), so such a body
 # is parsed rather than searched.
-_ESCAPED_NAME_CHAR = re.compile(rb"\\u00(?:0[9ad]|2[0d]|[46][1-9a-f]|[57][0-9a]|5f)")
+_ESCAPED_NAME_CHAR = re.compile(rb"\\u00(?:2[0d]|[46][1-9a-f]|[57][0-9a]|5f)")
+# The other characters _normalize strips, as encoders write them: "\n",
+# "\u000b". Escaped backslashes are set aside first, so in "\\token" (the key
+# \token) no "\t" is seen.
+_ESCAPED_SPACE = (b"\\t", b"\\n", b"\\r", b"\\f")
+_ESCAPED_SPACE_U = tuple(f"\\u000{char}".encode() for char in "9abcd")
+
+
+def _drop_escaped_space(squashed: bytes) -> bytes:
+    squashed = squashed.replace(b"\\\\", b"\0")
+    for escape in _ESCAPED_SPACE:
+        squashed = squashed.replace(escape, b"")
+    if b"\\u000" in squashed:
+        for escape in _ESCAPED_SPACE_U:
+            squashed = squashed.replace(escape, b"")
+    return squashed
 
 
 def _may_have_secret_keys(lowered: bytes) -> bool:
@@ -507,6 +522,8 @@ def _may_have_secret_keys(lowered: bytes) -> bool:
     if _ESCAPED_NAME_CHAR.search(lowered):
         return True
     squashed = lowered.translate(None, _SQUASHED)
+    if b"\\" in squashed:
+        squashed = _drop_escaped_space(squashed)
     for tail, names in _KEY_NEEDLES:
         if tail in squashed and (names is None or any(name in squashed for name in names)):
             return True

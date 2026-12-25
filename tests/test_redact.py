@@ -441,6 +441,15 @@ def test_only_schemas_keep_secret_named_properties() -> None:
         " api_key ",
         "refresh_\\u0074oken",
         "api\\u005fkey",
+        "password\\n",
+        "access_token\\t",
+        "\\nraw_key",
+        "jwt\\r",
+        "\\fauth",
+        "api_key\\u000b",
+        "device_code\\u000C",
+        "client_secret\\u0009 \\n",
+        "\\\\token",
     ],
 )
 def test_every_key_the_rules_accept_is_found_before_parsing(key: str) -> None:
@@ -462,6 +471,7 @@ def test_llm_requests_are_not_parsed(monkeypatch) -> None:
                     "content": [
                         {"type": "text", "text": "where does the code keep the token"},
                         {"type": "text", "text": 'a "password": key in prose'},
+                        {"type": "text", "text": "C:\\token\nthe\tpassword\n"},
                     ],
                 },
                 {"role": "assistant", "content": [{"type": "thinking", "signature": "Eq"}]},
