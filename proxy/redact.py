@@ -703,8 +703,18 @@ def _redact_json_document(document: bytes) -> bytes | None:
     """
     if not _may_have_secret_keys(document.lower()):
         return None
-    parsed = json.loads(document)
-    if not _redact_json(parsed):
+    duplicates = False
+
+    def unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        nonlocal duplicates
+        members = dict(pairs)
+        duplicates = duplicates or len(members) < len(pairs)
+        return members
+
+    parsed = json.loads(document, object_pairs_hook=unique_members)
+    # A repeated member name keeps only its last value, so the earlier ones were
+    # never checked: the document is written again from what was.
+    if not _redact_json(parsed) and not duplicates:
         return None
     # ASCII output: a lone surrogate (cut-off emoji) is written escaped.
     return json.dumps(parsed, separators=(",", ":")).encode("ascii")

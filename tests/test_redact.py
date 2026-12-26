@@ -524,6 +524,25 @@ def test_every_key_the_rules_accept_is_found_before_parsing(key: str) -> None:
     assert json.loads(out) == {name: "<redacted>"}
 
 
+@pytest.mark.parametrize(
+    ("body", "stored"),
+    [
+        (b'{"password": "hunter2", "password": ""}', {"password": ""}),
+        (b'{"data": {"api_key": "hunter2"}, "data": 1}', {"data": 1}),
+        (b'[{"x": 1, "x": {"token": "hunter2"}, "x": 2}]', [{"x": 2}]),
+    ],
+)
+def test_a_repeated_member_name_never_keeps_an_unchecked_value(body: bytes, stored) -> None:
+    """json.loads keeps the last of a repeated name; the earlier values are not stored."""
+    for redactor in (redact.redact_body, redact.safe_body):
+        out = redactor(body, _JSON)
+        assert b"hunter2" not in out
+        assert json.loads(out) == stored
+    envelope = bytes([0]) + len(body).to_bytes(4, "big") + body
+    out = redact.redact_body(envelope, [("content-type", "application/connect+json")])
+    assert b"hunter2" not in out
+
+
 def test_llm_requests_are_not_parsed(monkeypatch) -> None:
     request = json.dumps(
         {

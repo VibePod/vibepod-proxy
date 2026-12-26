@@ -145,7 +145,10 @@ Names below are compared without case, `_` or `-`, so `access_token`,
   JSON or form that can't be decoded (unknown encoding, corrupt or cut off) is
   stored as `<redaction failed>`, and so is a body declared JSON that isn't
   valid JSON (corrupt or cut off) when it holds a key that may be one of the
-  above. Without such a key it is stored as it is.
+  above. Without such a key it is stored as it is. An object that repeats a
+  member name keeps only the last value, as JSON parsers do; such a document
+  with a key like those above is always stored re-serialized, so the earlier
+  values never reach the log unchecked.
 
   Decoding stops at 1 MiB. With brotli 1.2 or later its output limit does
   this; older brotli releases (the image's mitmproxy pins `brotli<=1.1.0`) are
