@@ -64,6 +64,29 @@ existed have `NULL` in both.
 
 Additional environment variable: `PROXY_FILTER_PATH` (default `/data/filter.json`).
 
+## Secret scan
+
+The proxy refuses a request that carries a known credential format to a host
+the credential doesn't belong to, such as an Anthropic key on its way to
+anything but Anthropic. The response is a 403 whose JSON names the pattern
+(`"pattern": "anthropic-key"`), and the request is logged as blocked with
+`block_reason` `secret:<pattern>`. The formats are private keys (which belong
+nowhere) and Anthropic, OpenAI project, OpenRouter, GitHub, AWS access key,
+Google API key, Slack, Stripe live, npm and Hugging Face tokens; see
+`proxy/secret_scan.py` for the hosts each one belongs to.
+
+The URL and the headers are always scanned, with `Basic` credentials decoded.
+The first MiB of a body is scanned unless the request goes to a model provider
+or to one of the services the rules name: those get file contents by design, so
+a key that sits in a file the agent read doesn't stop its model calls. Streamed
+RPC bodies aren't scanned.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PROXY_SECRET_SCAN` | `on` | `headers` skips bodies; `off` turns the scan off |
+| `PROXY_SECRET_SCAN_MAX_BYTES` | `1048576` | How much of a body is scanned |
+| `PROXY_SECRET_SCAN_TRUSTED_HOSTS` | (none) | More hosts whose bodies are not scanned, comma-separated (`*.` covers subdomains and the apex) |
+
 ## Streaming RPCs
 
 Bodies are normally buffered in full before being forwarded. Requests and
