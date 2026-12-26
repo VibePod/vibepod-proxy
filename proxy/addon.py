@@ -14,6 +14,7 @@ from container import ContainerMetadata, ContainerResolver
 from db import ProxyDB, get_db_path
 from mitmproxy import ctx, http, websocket
 from policy import FilterDecision, PolicyStore
+from secret_scan import find_secret
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,43 @@ def _blocked_response(host: str | None) -> http.Response:
         json.dumps({"error": "blocked by vibepod proxy filter", "host": host}).encode("utf-8"),
         {"content-type": "application/json"},
     )
+
+
+def _secret_blocked_response(host: str | None, rule: str) -> http.Response:
+    return http.Response.make(
+        403,
+        json.dumps(
+            {
+                "error": "blocked by vibepod proxy secret scan: the request carries a "
+                "credential that does not belong to this host",
+                "host": host,
+                "pattern": rule,
+            },
+        ).encode("utf-8"),
+        {"content-type": "application/json"},
+    )
+
+
+def _secret_decision(
+    flow: http.HTTPFlow,
+    decision: FilterDecision,
+    *,
+    with_body: bool,
+) -> tuple[FilterDecision, str | None]:
+    """The filter decision, turned into a block when the request carries a credential to
+    a host it doesn't belong to; and the rule that found it."""
+    if decision.blocked:
+        return decision, None
+    body = flow.request.get_content(strict=False) if with_body else None
+    rule = find_secret(
+        flow.request.host,
+        flow.request.url,
+        flow.request.headers.items(multi=True),
+        body,
+    )
+    if rule is None:
+        return decision, None
+    return FilterDecision(decision.mode, f"secret:{rule}"), rule
 
 
 def _pop_policy_identity(flow: http.HTTPFlow) -> tuple[str | None, bool]:
@@ -164,6 +202,8 @@ class SQLiteLogger:
         # Streamed headers go upstream right after this hook, and the request
         # hook only fires once the client ends its stream: filter here.
         decision, metadata, client_ip, client_port = self._request_policy(flow)
+        # The body streams on, so only the URL and headers can be scanned here.
+        decision, _ = _secret_decision(flow, decision, with_body=False)
         if decision.blocked:
             # mitmproxy can't answer before the client finishes sending, and a
             # bidi client waits for the server first, so a 403 would never
@@ -195,9 +235,14 @@ class SQLiteLogger:
         # flow.request.host is the real connection target; pretty_host prefers
         # the client-controlled Host header and would be spoofable.
         decision, metadata, client_ip, client_port = self._request_policy(flow)
+        decision, secret = _secret_decision(flow, decision, with_body=True)
         if decision.blocked:
             # Set before any persistence so logging failures never fail open.
-            flow.response = _blocked_response(flow.request.host)
+            flow.response = (
+                _secret_blocked_response(flow.request.host, secret)
+                if secret is not None
+                else _blocked_response(flow.request.host)
+            )
         self._log_request(flow, decision, metadata, client_ip, client_port)
 
     def _server_address(self, flow: http.HTTPFlow) -> tuple[str | None, int | None]:
