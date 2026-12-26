@@ -12,6 +12,7 @@ import time
 import types
 import zlib
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import addon as addon_mod
 import brotli
@@ -231,7 +232,7 @@ def test_urls_inside_query_values_are_redacted() -> None:
             "/r?next=https://u:<redacted>@h.example/&page=1"
         ),
         f"/login?next=%2Fcb%3Fcode%3D{SECRET}%26state%3Ds&lang=en": (
-            "/login?next=/cb?code=<redacted>%26state=s&lang=en"
+            "/login?next=/cb%3Fcode%3D<redacted>%26state%3Ds&lang=en"
         ),
         f"/login?next=/cb?code={SECRET}": "/login?next=/cb?code=<redacted>",
         f"https://app.example/#state=a?access_token={SECRET}": (
@@ -240,12 +241,48 @@ def test_urls_inside_query_values_are_redacted() -> None:
     }
     for url, redacted in cases.items():
         assert redact.redact_url(url) == redacted
+        # the log and the scrub can both redact a stored URL: a second pass keeps it
+        assert redact.redact_url(redacted) == redacted
     for url in (
         "/search?q=code+review&page=2",
         "/r?next=%2Fhome%3Ftab%3D1&q=100%25+a%20b",
         "/r?next=https%3A%2F%2Fgit%40h.example%2Fa",
     ):
         assert redact.redact_url(url) == url
+
+
+def _next_value(url: str) -> str:
+    """The ``next`` value a server form-decodes from the URL."""
+    return parse_qs(urlsplit(url).query)["next"][0]
+
+
+@pytest.mark.parametrize(
+    ("url", "next_value"),
+    [
+        # a + sent encoded is a plus, a bare + a space; both stay what they were
+        (
+            f"/r?next=https%3A%2F%2Fu%3A{SECRET}%40h.example%2F%3Fq%3Da%2Bb%26code%3D{SECRET}",
+            "https://u:<redacted>@h.example/?q=a+b&code=<redacted>",
+        ),
+        (
+            f"/r?next=https%3A%2F%2Fh.example%2F%3Fq%3Da+b%26code%3D{SECRET}",
+            "https://h.example/?q=a b&code=<redacted>",
+        ),
+        # an encoded password next to a secret sent as is
+        (
+            f"/r?next=https%3A%2F%2Fu%3A{SECRET}%40h.example%2F?code={SECRET}",
+            "https://u:<redacted>@h.example/?code=<redacted>",
+        ),
+    ],
+)
+def test_a_redacted_url_value_decodes_to_the_same_url_with_its_secrets_redacted(
+    url: str,
+    next_value: str,
+) -> None:
+    redacted = redact.redact_url(url)
+    assert SECRET not in redacted
+    assert _next_value(redacted) == next_value
+    assert redact.redact_url(redacted) == redacted
 
 
 def test_a_secret_fragment_value_is_redacted_up_to_the_next_pair() -> None:
@@ -541,6 +578,9 @@ def test_a_repeated_member_name_never_keeps_an_unchecked_value(body: bytes, stor
     envelope = bytes([0]) + len(body).to_bytes(4, "big") + body
     out = redact.redact_body(envelope, [("content-type", "application/connect+json")])
     assert b"hunter2" not in out
+    assert out[0] == 0
+    assert int.from_bytes(out[1:5], "big") == len(out) - 5
+    assert json.loads(out[5:]) == stored
 
 
 def test_llm_requests_are_not_parsed(monkeypatch) -> None:

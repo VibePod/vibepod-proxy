@@ -19,7 +19,7 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Iterable
-from urllib.parse import quote, unquote, unquote_plus
+from urllib.parse import quote, unquote_plus
 
 REDACTED = "<redacted>"
 FAILED = "<redaction failed>"
@@ -260,9 +260,11 @@ def _redact_userinfo(url: str) -> str:
 #: How deep URLs inside query values are followed (``next=`` holding a URL that
 #: holds another, or one percent-encoded twice); a value deeper still is redacted.
 _NESTED_URL_DEPTH = 6
-#: Left as they are when a decoded inner URL is encoded again: all but ``&``,
-#: ``#``, whitespace and ``%``, which would end or change the outer value.
-_NESTED_URL_SAFE = "/:@?=!$'()*+,;[]<>"
+#: Left as they are when a decoded inner URL is encoded again. The inner query's
+#: ``?``, ``=`` and ``&`` stay encoded, so redacting the stored URL again sees the
+#: same pairs, and so do ``+`` (a space once form-decoded), ``#``, whitespace and
+#: ``%``, which would change or end the outer value.
+_NESTED_URL_SAFE = "/:@!$'()*,;[]<>"
 
 
 def _redact_url_pairs(pairs: str, depth: int) -> str:
@@ -287,18 +289,23 @@ def _redact_url_pairs(pairs: str, depth: int) -> str:
 
 
 def _redact_inner_url(value: str, depth: int) -> str:
-    """A value that is no secret by its name, with any URL in it redacted."""
+    """A value that is no secret by its name, with any URL in it redacted.
+
+    The value is redacted as sent, then once more percent-decoded (as a server
+    form-decodes it), since it can mix both. Only a value that changed is
+    encoded again.
+    """
     if depth >= _NESTED_URL_DEPTH:
         return REDACTED
     redacted = _redact_url(value, depth + 1)
-    if redacted != value or "%" not in value:
+    if "%" not in redacted:
         return redacted
     # Decoded on its own, so the outer URL's encoded delimiters keep their meaning.
-    decoded = unquote(value)
-    if decoded == value:
-        return value
+    decoded = unquote_plus(redacted)
+    if decoded == redacted:
+        return redacted
     inner = _redact_inner_url(decoded, depth + 1)
-    return value if inner == decoded else quote(inner, safe=_NESTED_URL_SAFE)
+    return redacted if inner == decoded else quote(inner, safe=_NESTED_URL_SAFE)
 
 
 def _redact_url(value: str, depth: int) -> str:
