@@ -93,6 +93,9 @@ class SQLiteLogger:
         self._resolver = ContainerResolver(mapping_path)
         self._policy = PolicyStore(data_dir)
         ctx.log.info(f"Logging HTTP traffic to {db_path}")
+        # Rows from before secrets were redacted are cleaned in the background.
+        if self._db.start_scrub() is not None:
+            ctx.log.info(f"Redacting secrets in earlier rows of {db_path}")
 
     def done(self) -> None:
         if self._db is not None:
@@ -187,6 +190,7 @@ class SQLiteLogger:
                 body=body,
                 server_ip=server_ip,
                 server_port=server_port,
+                headers=flow.request.headers.items(multi=True),
             )
             if not found:
                 logger.warning("No logged request row for streamed flow %s", flow.id)
